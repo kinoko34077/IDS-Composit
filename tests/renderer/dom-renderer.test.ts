@@ -1,9 +1,10 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from 'vitest';
-import { renderIdsInElement } from '../../src/renderer/render-document';
+import { renderIdsInElement, renderIdsInElementAsync } from '../../src/renderer/render-document';
 import { renderLayout } from '../../src/renderer/render-layout';
 import { composeLayout } from '../../src/composition';
 import { parseIds } from '../../src/parser';
+import * as parser from '../../src/parser';
 
 describe('renderLayout', () => {
   it('renders a composition as a one-em inline box with source metadata', () => {
@@ -183,5 +184,35 @@ describe('renderIdsInElement', () => {
     renderIdsInElement(root, { includeContentEditable: true });
 
     expect(root.querySelectorAll('.ids-inline-glyph')).toHaveLength(1);
+  });
+});
+
+describe('ordinary text bypasses IDS scanning', () => {
+  it.each([false, true])('scans only marked text, preserving identity and fallback (async=%s)', async (useAsync) => {
+    const root = document.createElement('div');
+    const ordinary = Array.from({ length: 1000 }, (_, i) => document.createTextNode('通常本文 ' + i + ' ⟧'));
+    const malformed = document.createTextNode('⟦⿰木⟧');
+    const unsupported = document.createTextNode('⟦⿾木可⟧');
+    const valid = document.createTextNode('A⟦⿰木可⟧B');
+    root.append(...ordinary, malformed, unsupported, valid);
+    const scan = vi.spyOn(parser, 'scanEmbeddedIds');
+    const resolve = vi.fn(async (ids: string) => ({ kind: 'native' as const, text: '字', sourceIds: ids }));
+    try {
+      if (useAsync) await renderIdsInElementAsync(root, resolve);
+      else renderIdsInElement(root);
+      expect(scan.mock.calls.map(([source]) => source)).toEqual([malformed.data, unsupported.data, valid.data]);
+      expect(ordinary.every((node, index) => root.childNodes[index] === node)).toBe(true);
+      expect(root.childNodes[1000]).toBe(malformed);
+      if (useAsync) {
+        expect(resolve.mock.calls.map(([ids]) => ids)).toEqual(['⿾木可', '⿰木可']);
+        expect(root.textContent?.endsWith('⟦⿰木⟧字A字B')).toBe(true);
+      } else {
+        expect(root.textContent?.endsWith('⟦⿰木⟧⟦⿾木可⟧A木可B')).toBe(true);
+        expect(root.querySelectorAll('.ids-inline-glyph')).toHaveLength(1);
+        expect(resolve).not.toHaveBeenCalled();
+      }
+    } finally {
+      scan.mockRestore();
+    }
   });
 });
