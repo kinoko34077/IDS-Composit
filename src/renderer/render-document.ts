@@ -120,10 +120,15 @@ export async function renderIdsInElementAsync(
       scannedNodes.push({ textNode, source, segments });
     }
   }
-  const ids = scannedNodes.flatMap(({ segments }) => segments
-    .filter((segment): segment is Extract<TextSegment, { type: 'ids' }> => segment.type === 'ids')
-    .map((segment) => segment.source));
-  const resolutions = await resolveUniqueIds(ids, resolve, options.maxConcurrency);
+  // 既存のbatch一意化へ直接渡し、全出現分の中間配列を作らない。
+  function* ids(): IterableIterator<string> {
+    for (const { segments } of scannedNodes) {
+      for (const segment of segments) {
+        if (segment.type === 'ids') yield segment.source;
+      }
+    }
+  }
+  const resolutions = await resolveUniqueIds(ids(), resolve, options.maxConcurrency);
 
   for (const { textNode, source, segments } of scannedNodes) {
     const parent = textNode.parentNode;
