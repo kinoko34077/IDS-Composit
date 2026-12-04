@@ -5,6 +5,7 @@ import { renderLayout } from '../../src/renderer/render-layout';
 import { composeLayout } from '../../src/composition';
 import { parseIds } from '../../src/parser';
 import * as parser from '../../src/parser';
+import * as batch from '../../src/runtime/resolve-batch';
 
 describe('renderLayout', () => {
   it('renders a composition as a one-em inline box with source metadata', () => {
@@ -213,6 +214,35 @@ describe('ordinary text bypasses IDS scanning', () => {
       }
     } finally {
       scan.mockRestore();
+    }
+  });
+});
+
+describe('async IDS resolution streams occurrences into the existing batch', () => {
+  it('avoids a flattened duplicate source array and retains render order and fallback', async () => {
+    const root = document.createElement('div');
+    for (let i = 0; i < 128; i++) {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = 'A⟦⿰木可⟧B⟦⿱日月⟧C⟦⿰木可⟧D';
+      root.append(paragraph);
+    }
+    const originalParagraphs = Array.from(root.children);
+    const resolve = vi.fn(async (ids: string) => {
+      if (ids === '⿱日月') throw new Error('provider failure');
+      return { kind: 'native' as const, text: '柯', sourceIds: ids };
+    });
+    const resolveBatch = vi.spyOn(batch, 'resolveUniqueIds');
+    try {
+      await renderIdsInElementAsync(root, resolve, { maxConcurrency: 1 });
+      expect(resolveBatch).toHaveBeenCalledTimes(1);
+      const input = resolveBatch.mock.calls[0]?.[0];
+      expect(Array.isArray(input)).toBe(false);
+      expect(typeof input?.[Symbol.iterator]).toBe('function');
+      expect(resolve.mock.calls.map(([ids]) => ids)).toEqual(['⿰木可', '⿱日月']);
+      expect(Array.from(root.children)).toEqual(originalParagraphs);
+      expect(originalParagraphs.every(p => p.textContent === 'A柯B⟦⿱日月⟧C柯D')).toBe(true);
+    } finally {
+      resolveBatch.mockRestore();
     }
   });
 });
