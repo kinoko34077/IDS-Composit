@@ -33,6 +33,46 @@ describe('createChiseProvider', () => {
     await expect(provider.matchIds('⿰木可')).resolves.toMatchObject({ found: false, unavailable: true });
   });
 
+  it('times out body decoding, releases all waiters, and ignores late results', async () => {
+    vi.useFakeTimers();
+    let releaseBody: (value: unknown) => void = () => undefined;
+    const response = new Response(null, { status: 200 });
+    const readBody = vi.spyOn(response, 'json').mockImplementation(
+      () => new Promise(resolve => { releaseBody = resolve; }),
+    );
+    const fetcher = vi.fn<FetchLike>()
+      .mockResolvedValueOnce(response)
+      .mockImplementation(async () => new Response(JSON.stringify(['可']), { status: 200 }));
+    const provider = createChiseProvider({ fetch: fetcher, timeoutMs: 10 });
+    const settled = vi.fn();
+    try {
+      const first = provider.matchIds('⿰木可');
+      const second = provider.matchIds('⿰木可');
+      void first.then(settled);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(readBody).toHaveBeenCalledTimes(1);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+
+      await vi.advanceTimersByTimeAsync(10);
+      expect(settled).toHaveBeenCalledWith(expect.objectContaining({ found: false, unavailable: true }));
+      await expect(Promise.all([first, second])).resolves.toEqual([
+        expect.objectContaining({ found: false, unavailable: true }),
+        expect.objectContaining({ found: false, unavailable: true }),
+      ]);
+      expect(fetcher.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+
+      releaseBody(['字']);
+      await vi.advanceTimersByTimeAsync(0);
+      await expect(provider.matchIds('⿰木可')).resolves.toMatchObject({ found: true, text: '可' });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+      await expect(provider.matchIds('⿰木可')).resolves.toMatchObject({ found: true, text: '可' });
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      releaseBody(['字']);
+      vi.useRealTimers();
+    }
+  });
+
   it('reuses a cached normalized IDS result', async () => {
     const fetcher = vi.fn<FetchLike>().mockResolvedValue(new Response('null', { status: 200 }));
     const provider = createChiseProvider({ fetch: fetcher });
