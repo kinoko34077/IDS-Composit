@@ -35,12 +35,17 @@ export function createChiseProvider(options: ChiseProviderOptions = {}): Charact
           reject(new Error('CHISE ids-match request timed out'));
         }, timeoutMs);
       });
-      const response = await Promise.race([fetcher(url, { signal: controller.signal }), timeout]);
-      if (!response.ok) {
-        return unavailable(new Error(`CHISE ids-match returned HTTP ${response.status}`));
-      }
-
-      const result = normalizeIdsMatchResponse(await response.json());
+      const result = await Promise.race([
+        (async () => {
+          const response = await fetcher(url, { signal: controller.signal });
+          if (!response.ok) {
+            return unavailable(new Error(`CHISE ids-match returned HTTP ${response.status}`));
+          }
+          return normalizeIdsMatchResponse(await response.json());
+        })(),
+        timeout,
+      ]);
+      if (result.found === false && 'unavailable' in result) return result;
       cache.set(key, result);
       return result;
     } catch (error) {
