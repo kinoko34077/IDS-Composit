@@ -110,3 +110,45 @@ describe('Known Character Index', () => {
     expect(createKnownCharacterIndex(entries).resolve('⿴行圭')).toEqual({ kind: 'match', character: '街' });
   });
 });
+
+describe('Known resolution without intermediate collections', () => {
+  const make = (character: string, status: KnownCharacterEntry['status'] = 'verified'): KnownCharacterEntry => ({
+    ids: '⿰が木', character, source: 'fixture', status,
+  });
+
+  it('keeps same-character duplicates, ignores candidates and compares raw characters', () => {
+    const candidate = make('別', 'candidate');
+    const first = make('が');
+    const duplicate = make('が');
+    const distinct = make('が');
+    const index = createKnownCharacterIndex([candidate, first, duplicate]);
+    expect(index.resolve('⿰が木')).toEqual({ kind: 'match', character: 'が' });
+    expect(createKnownCharacterIndex([candidate]).resolve('⿰が木')).toEqual({ kind: 'miss' });
+    expect(createKnownCharacterIndex([candidate, first, duplicate, distinct]).resolve('⿰が木')).toEqual({ kind: 'ambiguous' });
+    expect(index.lookupIds('⿰が木')).toEqual([candidate, first, duplicate]);
+  });
+
+  it('re-evaluates the referenced entries without caching a previous resolution', () => {
+    const first = make('𠮷');
+    const second = make('吉', 'candidate');
+    const index = createKnownCharacterIndex([first, second]);
+    expect(index.resolve('⿰が木')).toEqual({ kind: 'match', character: '𠮷' });
+    second.status = 'verified';
+    expect(index.resolve('⿰が木')).toEqual({ kind: 'ambiguous' });
+    first.status = 'candidate';
+    expect(index.resolve('⿰が木')).toEqual({ kind: 'match', character: '吉' });
+    second.status = 'candidate';
+    expect(index.resolve('⿰が木')).toEqual({ kind: 'miss' });
+  });
+
+  it('agrees with the previous collection-based result for ordered typed records', () => {
+    const options = [make('木'), make('可'), make('𠮷'), make('が'), make('が'), make('木', 'candidate'), make('別', 'candidate')];
+    const check = (records: KnownCharacterEntry[], depth: number) => {
+      const chars = [...new Set(records.filter((entry) => entry.status === 'verified').map((entry) => entry.character))];
+      const expected = chars.length > 1 ? { kind: 'ambiguous' } : chars.length === 1 ? { kind: 'match', character: chars[0] } : { kind: 'miss' };
+      expect(createKnownCharacterIndex(records).resolve('⿰が木')).toEqual(expected);
+      if (depth > 0) for (const option of options) check([...records, option], depth - 1);
+    };
+    check([], 3);
+  });
+});
