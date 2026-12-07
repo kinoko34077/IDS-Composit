@@ -1,0 +1,35 @@
+{
+  "publicBaseUrl": "https://kinoko34077.github.io/IDS-Composit/",
+  "apps": [
+    {
+      "entry": "index.html",
+      "svg": "icon.svg",
+      "touch": "apple-touch-icon.png",
+      "png192": "icon-192.png",
+      "png512": "icon-512.png",
+      "manifest": "manifest.webmanifest",
+      "createManifest": {
+        "name": "IDS-Composit",
+        "short_name": "IDS-Composit",
+        "start_url": "./index.html",
+        "scope": "./",
+        "display": "standalone"
+      }
+    },
+    {
+      "entry": "consumer.html",
+      "svg": "consumer-icon.svg",
+      "touch": "consumer-apple-touch-icon.png",
+      "png192": "consumer-icon-192.png",
+      "png512": "consumer-icon-512.png",
+      "manifest": "consumer-manifest.webmanifest",
+      "createManifest": {
+        "name": "IDS-Composit Consumer Demo",
+        "short_name": "IDS-Composit Consumer Demo",
+        "start_url": "./consumer.html",
+        "scope": "./",
+        "display": "standalone"
+      }
+    }
+  ]
+}

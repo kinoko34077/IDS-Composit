@@ -11,12 +11,6 @@ function entriesFor(map: ReadonlyMap<string, readonly KnownCharacterEntry[]>, ke
   return map.get(key) ?? [];
 }
 
-function verifiedCharacters(entries: readonly KnownCharacterEntry[]): string[] {
-  return Array.from(new Set(entries
-    .filter((entry) => entry.status === 'verified')
-    .map((entry) => entry.character)));
-}
-
 export function createKnownCharacterIndex(entries: readonly KnownCharacterEntry[]): KnownCharacterIndex {
   const byIds = new Map<string, KnownCharacterEntry[]>();
   const byCharacter = new Map<string, KnownCharacterEntry[]>();
@@ -34,13 +28,13 @@ export function createKnownCharacterIndex(entries: readonly KnownCharacterEntry[
   }
 
   const resolve = (ids: string): KnownCharacterLookup => {
-    const characters = verifiedCharacters(entriesFor(byIds, normalizeKnownLookupKey(ids)));
-    if (characters.length === 1) {
-      const character = characters[0];
-      if (character !== undefined) return { kind: 'match', character };
+    let character: string | undefined;
+    for (const entry of entriesFor(byIds, normalizeKnownLookupKey(ids))) {
+      if (entry.status !== 'verified') continue;
+      if (character === undefined) character = entry.character;
+      else if (character !== entry.character) return { kind: 'ambiguous' };
     }
-    if (characters.length > 1) return { kind: 'ambiguous' };
-    return { kind: 'miss' };
+    return character === undefined ? { kind: 'miss' } : { kind: 'match', character };
   };
 
   return {

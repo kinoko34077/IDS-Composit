@@ -91,7 +91,9 @@ export function renderIdsInElement(root: HTMLElement, options: RenderIdsInElemen
   for (const textNode of textNodes) {
     const parent = textNode.parentNode;
     if (parent === null) continue;
-    const segments = scanEmbeddedIds(textNode.data);
+    const source = textNode.data;
+    if (!source.includes('⟦')) continue;
+    const segments = scanEmbeddedIds(source);
     if (!segments.some((segment) => segment.type === 'ids')) continue;
 
     const fragment = textNode.ownerDocument.createDocumentFragment();
@@ -109,17 +111,24 @@ export async function renderIdsInElementAsync(
 ): Promise<void> {
   const textNodes: Text[] = [];
   collectTextNodes(root, textNodes, options.includeContentEditable === true);
-  const scannedNodes = textNodes
-    .map((textNode) => ({
-      textNode,
-      source: textNode.data,
-      segments: scanEmbeddedIds(textNode.data),
-    }))
-    .filter(({ segments }) => segments.some((segment) => segment.type === 'ids'));
-  const ids = scannedNodes.flatMap(({ segments }) => segments
-    .filter((segment): segment is Extract<TextSegment, { type: 'ids' }> => segment.type === 'ids')
-    .map((segment) => segment.source));
-  const resolutions = await resolveUniqueIds(ids, resolve, options.maxConcurrency);
+  const scannedNodes: { textNode: Text; source: string; segments: TextSegment[] }[] = [];
+  for (const textNode of textNodes) {
+    const source = textNode.data;
+    if (!source.includes('⟦')) continue;
+    const segments = scanEmbeddedIds(source);
+    if (segments.some((segment) => segment.type === 'ids')) {
+      scannedNodes.push({ textNode, source, segments });
+    }
+  }
+  // 既存のbatch一意化へ直接渡し、全出現分の中間配列を作らない。
+  function* ids(): IterableIterator<string> {
+    for (const { segments } of scannedNodes) {
+      for (const segment of segments) {
+        if (segment.type === 'ids') yield segment.source;
+      }
+    }
+  }
+  const resolutions = await resolveUniqueIds(ids(), resolve, options.maxConcurrency);
 
   for (const { textNode, source, segments } of scannedNodes) {
     const parent = textNode.parentNode;

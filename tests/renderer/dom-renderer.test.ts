@@ -1,9 +1,11 @@
 /** @vitest-environment jsdom */
 import { describe, expect, it, vi } from 'vitest';
-import { renderIdsInElement } from '../../src/renderer/render-document';
+import { renderIdsInElement, renderIdsInElementAsync } from '../../src/renderer/render-document';
 import { renderLayout } from '../../src/renderer/render-layout';
 import { composeLayout } from '../../src/composition';
 import { parseIds } from '../../src/parser';
+import * as parser from '../../src/parser';
+import * as batch from '../../src/runtime/resolve-batch';
 
 describe('renderLayout', () => {
   it('renders a composition as a one-em inline box with source metadata', () => {
@@ -183,5 +185,64 @@ describe('renderIdsInElement', () => {
     renderIdsInElement(root, { includeContentEditable: true });
 
     expect(root.querySelectorAll('.ids-inline-glyph')).toHaveLength(1);
+  });
+});
+
+describe('ordinary text bypasses IDS scanning', () => {
+  it.each([false, true])('scans only marked text, preserving identity and fallback (async=%s)', async (useAsync) => {
+    const root = document.createElement('div');
+    const ordinary = Array.from({ length: 1000 }, (_, i) => document.createTextNode('通常本文 ' + i + ' ⟧'));
+    const malformed = document.createTextNode('⟦⿰木⟧');
+    const unsupported = document.createTextNode('⟦⿾木可⟧');
+    const valid = document.createTextNode('A⟦⿰木可⟧B');
+    root.append(...ordinary, malformed, unsupported, valid);
+    const scan = vi.spyOn(parser, 'scanEmbeddedIds');
+    const resolve = vi.fn(async (ids: string) => ({ kind: 'native' as const, text: '字', sourceIds: ids }));
+    try {
+      if (useAsync) await renderIdsInElementAsync(root, resolve);
+      else renderIdsInElement(root);
+      expect(scan.mock.calls.map(([source]) => source)).toEqual([malformed.data, unsupported.data, valid.data]);
+      expect(ordinary.every((node, index) => root.childNodes[index] === node)).toBe(true);
+      expect(root.childNodes[1000]).toBe(malformed);
+      if (useAsync) {
+        expect(resolve.mock.calls.map(([ids]) => ids)).toEqual(['⿾木可', '⿰木可']);
+        expect(root.textContent?.endsWith('⟦⿰木⟧字A字B')).toBe(true);
+      } else {
+        expect(root.textContent?.endsWith('⟦⿰木⟧⟦⿾木可⟧A木可B')).toBe(true);
+        expect(root.querySelectorAll('.ids-inline-glyph')).toHaveLength(1);
+        expect(resolve).not.toHaveBeenCalled();
+      }
+    } finally {
+      scan.mockRestore();
+    }
+  });
+});
+
+describe('async IDS resolution streams occurrences into the existing batch', () => {
+  it('avoids a flattened duplicate source array and retains render order and fallback', async () => {
+    const root = document.createElement('div');
+    for (let i = 0; i < 128; i++) {
+      const paragraph = document.createElement('p');
+      paragraph.textContent = 'A⟦⿰木可⟧B⟦⿱日月⟧C⟦⿰木可⟧D';
+      root.append(paragraph);
+    }
+    const originalParagraphs = Array.from(root.children);
+    const resolve = vi.fn(async (ids: string) => {
+      if (ids === '⿱日月') throw new Error('provider failure');
+      return { kind: 'native' as const, text: '柯', sourceIds: ids };
+    });
+    const resolveBatch = vi.spyOn(batch, 'resolveUniqueIds');
+    try {
+      await renderIdsInElementAsync(root, resolve, { maxConcurrency: 1 });
+      expect(resolveBatch).toHaveBeenCalledTimes(1);
+      const input = resolveBatch.mock.calls[0]?.[0];
+      expect(Array.isArray(input)).toBe(false);
+      expect(typeof input?.[Symbol.iterator]).toBe('function');
+      expect(resolve.mock.calls.map(([ids]) => ids)).toEqual(['⿰木可', '⿱日月']);
+      expect(Array.from(root.children)).toEqual(originalParagraphs);
+      expect(originalParagraphs.every(p => p.textContent === 'A柯B⟦⿱日月⟧C柯D')).toBe(true);
+    } finally {
+      resolveBatch.mockRestore();
+    }
   });
 });

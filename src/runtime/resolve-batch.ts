@@ -10,7 +10,7 @@ function resolveConcurrency(value: number | undefined): number {
 }
 
 export async function resolveUniqueIds(
-  ids: string[],
+  ids: Iterable<string>,
   resolve: IdsResolver,
   maxConcurrency: number = DEFAULT_MAX_CONCURRENCY,
 ): Promise<Map<string, Resolution | undefined>> {
